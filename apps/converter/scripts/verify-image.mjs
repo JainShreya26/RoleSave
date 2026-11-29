@@ -22,7 +22,7 @@ const user = typeof process.getuid === "function" && typeof process.getgid === "
 async function convertInContainer(directory) {
   return executeFile(engine, [
     "run", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
-    "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=768m", "--cpus=1",
+    "--security-opt=no-new-privileges", "--pids-limit=256", "--memory=768m", "--cpus=1",
     "--shm-size=256m", "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=128m",
     `--user=${user}`, "--env=HOME=/tmp", `--volume=${directory}:/work:rw`, image,
     "--input", "/work/capture.mhtml", "--output", "/work/job-description.pdf", "--metadata", "/work/metadata.json",

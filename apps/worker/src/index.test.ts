@@ -44,6 +44,7 @@ test("runs MHTML conversion in a disposable networkless container", () => {
   assert.ok(invocation.args.includes("--read-only"));
   assert.ok(invocation.args.includes("--cap-drop=ALL"));
   assert.ok(invocation.args.includes("--security-opt=no-new-privileges"));
+  assert.ok(invocation.args.includes("--pids-limit=256"));
   assert.ok(invocation.args.includes("--input"));
   assert.ok(!invocation.args.some((value) => value.includes("Example")));
 });

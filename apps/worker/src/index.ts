@@ -66,7 +66,10 @@ export function createConverterInvocation(
       "--read-only",
       "--cap-drop=ALL",
       "--security-opt=no-new-privileges",
-      "--pids-limit=128",
+      // Caps processes and threads so a hostile page cannot fork without limit.
+      // Chromium 1.65 needs about 150 for a simple page, so this leaves room.
+      // Keep in step with apps/converter/scripts/verify-image.mjs.
+      "--pids-limit=256",
       "--memory=768m",
       "--cpus=1",
       "--shm-size=256m",

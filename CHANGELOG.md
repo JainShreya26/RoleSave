@@ -19,8 +19,8 @@ Notable changes to RoleSave. RoleSave has no releases yet, so everything is unde
   count.
 - Roles saved from the extension start their timeline with "Saved from the
   browser extension".
-- CONTRIBUTING, SECURITY, and CODE_OF_CONDUCT files, issue and pull request
-  templates, and Dependabot updates.
+- CONTRIBUTING, SECURITY, and CODE_OF_CONDUCT files, and issue and pull
+  request templates.
 
 ### Changed
 
@@ -32,6 +32,13 @@ Notable changes to RoleSave. RoleSave has no releases yet, so everything is unde
   "Manual Correction".
 - The worker claims saves with time-limited leases, so a crashed worker cannot
   hold a save forever.
+- Updated React to 19.3, Next.js to 16.4.6, Supabase JS to 2.119, Playwright
+  to 1.65 (including the converter image), Vite to 8.3, and the GitHub Actions
+  used by CI to their current major versions.
+- The converter image installs pnpm with npm, because its Node 26 base no
+  longer includes corepack.
+- The converter container allows 256 processes instead of 128. Chromium 1.65
+  needs about 150 to open a page, and crashed under the old limit.
 
 ### Fixed
 

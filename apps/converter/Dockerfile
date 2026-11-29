@@ -5,7 +5,9 @@ WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/converter/package.json ./apps/converter/package.json
 
-RUN corepack enable \
+# Node 26 images no longer include corepack, so install the pnpm release that
+# package.json names.
+RUN npm install --global "$(node -p "require('./package.json').packageManager")" \
   && pnpm install --frozen-lockfile --prod --filter @rolesave/converter... \
   && browser_path="$(find /ms-playwright -type f -name chrome | head -n 1)" \
   && test -n "$browser_path" \

@@ -20,5 +20,9 @@ pnpm test:e2e
 their own accounts, and refuse to run against anything but local Supabase. Set
 `E2E_BASE_URL` to test another address.
 
+The app reads its Supabase settings when it starts, so one build runs on any
+server. `apps/web/Dockerfile` builds the image the self-hosted setup uses, and
+`/api/extension-config` tells the extension where this server's Supabase is.
+
 Environment setup and local development instructions live in
 [`docs/LOCAL_DEVELOPMENT.md`](../../docs/LOCAL_DEVELOPMENT.md).

@@ -1,4 +1,5 @@
 import { requireViewer } from "@/lib/auth";
+import { toPublicSupabaseUrl } from "@/lib/supabase/env";
 
 // The link is signed when it is clicked, so it keeps working on a page left open.
 export async function GET(_request: Request, { params }: {
@@ -17,5 +18,5 @@ export async function GET(_request: Request, { params }: {
   const signed = await supabase.storage.from("job-descriptions")
     .createSignedUrl(document.storage_path, 60);
   if (signed.error || !signed.data) return new Response("PDF unavailable", { status: 502 });
-  return Response.redirect(signed.data.signedUrl, 302);
+  return Response.redirect(toPublicSupabaseUrl(signed.data.signedUrl), 302);
 }

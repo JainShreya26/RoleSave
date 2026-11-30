@@ -28,7 +28,7 @@ const lifetime = 7 * 24 * 60 * 60 * 1_000;
 // running after that has died.
 const runningLimit = 6 * 60 * 1_000;
 
-export const connectionMessage = "RoleSave couldn't connect. Check your internet connection and try again.";
+export const connectionMessage = "RoleSave couldn't reach your server. Check that it's running and that you're online, then try again.";
 // The temporary-captures bucket's limit. The application is created before the
 // upload starts, so the job is on the dashboard even though this upload failed.
 const tooLargeMessage = "This page is over the 25 MB limit, so RoleSave couldn't save a PDF of it. The job is still on your dashboard.";

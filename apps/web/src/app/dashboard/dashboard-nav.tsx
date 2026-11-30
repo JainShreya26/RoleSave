@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { actionsChangedEvent, actionTiming } from "@/lib/action-timing";
 import { capturesChangedEvent } from "@/lib/failed-job-features";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, useSupabaseEnvironment } from "@/lib/supabase/client";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
 
 export function DashboardNav() {
@@ -15,10 +15,11 @@ export function DashboardNav() {
   const operationsActive = pathname.startsWith("/dashboard/operations");
   const [attentionCount, setAttentionCount] = useState(0);
   const [failedCount, setFailedCount] = useState(0);
+  const supabaseEnvironment = useSupabaseEnvironment();
 
   useEffect(() => {
     let active = true;
-    const supabase = createClient();
+    const supabase = createClient(supabaseEnvironment);
     async function refreshCount() {
       const [actions, failed] = await Promise.all([
         fetchAllRows((from, to) => supabase.from("application_actions")
@@ -47,7 +48,7 @@ export function DashboardNav() {
       window.removeEventListener(actionsChangedEvent, onActionsChanged);
       window.removeEventListener(capturesChangedEvent, onActionsChanged);
     };
-  }, [pathname]);
+  }, [pathname, supabaseEnvironment]);
 
   return (
     <nav aria-label="Main navigation" className="nav-list">

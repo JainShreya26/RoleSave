@@ -1,8 +1,12 @@
 # Local development
 
-RoleSave runs entirely on your computer without paid services: Supabase in
-Docker, the Next.js dashboard, the background worker, and a sandboxed Chromium
-container that turns saved pages into PDFs.
+This guide is for changing RoleSave's code. To use RoleSave, follow the
+[self-hosting guide](SELF_HOSTING.md) instead: it runs everything in Docker
+with one command.
+
+For development, RoleSave runs entirely on your computer without paid services:
+Supabase in Docker, the Next.js dashboard, the background worker, and a
+sandboxed Chromium container that turns saved pages into PDFs.
 
 ## Prerequisites
 
@@ -28,6 +32,11 @@ Fill in `apps/web/.env.local` from the status output:
 | `NEXT_PUBLIC_SUPABASE_URL` | API URL, usually `http://127.0.0.1:54321` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key (or the anon key) |
 | `SUPABASE_SECRET_KEY` | Secret key (or the service role key). Server and worker only. |
+
+These `NEXT_PUBLIC_` names are for development. A production build copies them
+into its code, so the Docker image reads `SUPABASE_URL`, `SUPABASE_PUBLIC_URL`,
+`SUPABASE_PUBLISHABLE_KEY`, and `SITE_URL` when it starts instead, and those
+names win when both are set. `deploy/compose.yaml` shows them in use.
 
 If `apps/web/.env.local` already holds hosted values, put the local ones in
 `apps/web/.env.development.local` instead. It wins over `.env.local` for
@@ -64,8 +73,13 @@ pnpm --filter @rolesave/extension build:dev
 
 Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**,
 and choose `apps/extension/dist`. Click **Reload** there after each rebuild.
-Sign in with the same account as the dashboard. The development build talks to
-local Supabase and opens saved roles at `http://127.0.0.1:3100`.
+
+The extension asks which server to use. The development build suggests
+`http://127.0.0.1:3100`, so click **Connect**, then sign in with the same
+account as the dashboard. It reads the local Supabase address from the
+dashboard's `/api/extension-config`, and can reach `localhost` and `127.0.0.1`
+on any port without asking. To point it at another local server, such as the
+self-hosted stack, sign out, click **Change**, and enter its address.
 
 ## The PDF converter
 
@@ -75,7 +89,8 @@ capabilities. Rebuild the image after changing the converter.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `MHTML_CONVERTER_RUNTIME` | `container` | `local` uses the Chrome on your computer instead. It is faster to iterate with, opens untrusted pages without a sandbox, and is refused when `NODE_ENV=production`. |
+| `MHTML_CONVERTER_RUNTIME` | `container` | `local` uses the Chrome on your computer instead. It is faster to iterate with, opens untrusted pages without a sandbox, and is refused when `NODE_ENV=production`. `socket` asks the converter sidecar of the Docker Compose setup, which the worker image does. |
+| `MHTML_CONVERTER_SOCKET` | `/run/rolesave-converter/converter.sock` | Where the sidecar listens, for `socket`. |
 | `MHTML_CONTAINER_ENGINE` | `docker` | Set to `podman` to use Podman. |
 | `MHTML_CONVERTER_IMAGE` | `rolesave-mhtml-converter:local` | |
 | `FAILED_PAYLOAD_RETENTION_DAYS` | `7` | Days a failed save's page is kept for retries. Minimum 1. |
@@ -100,17 +115,16 @@ error.
 | Command | Needs | Covers |
 | --- | --- | --- |
 | `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` | Nothing running | Lint, types, unit tests, builds |
-| `pnpm exec supabase test db supabase/tests/database` | Supabase | Row-level security and database functions (pgTAP) |
-| `pnpm test:fingerprint` | Supabase, plus the `PG*` settings below | Duplicate matching SQL |
+| `pnpm exec supabase test db supabase/tests/database` | Supabase | Row-level security, who can call each function and use each table, database functions, and duplicate matching (pgTAP) |
 | `pnpm test:authorization` | Supabase | Two-user isolation through the real APIs and storage |
 | `pnpm test:e2e` | Supabase, `pnpm dev`, the converter image | The app in Chrome, from sign-up to a saved PDF |
 
-`pnpm test:fingerprint` creates and drops its own database. To use the Supabase
-server, as CI does, set
-`PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres`.
-
 The authorization and end-to-end tests create and delete their own accounts, and
 refuse to run against anything but local Supabase.
+
+CI also runs the end-to-end and authorization tests against the self-hosted
+stack in `deploy/`, built from the checkout. [Contributing](../CONTRIBUTING.md)
+shows how to start that stack yourself.
 
 ## Database changes
 
@@ -123,6 +137,46 @@ pnpm exec supabase gen types typescript --local > apps/web/src/lib/supabase/data
 `pnpm supabase:reset` rebuilds the database from every migration and deletes all
 local data, including accounts. Run `pnpm seed:demo` afterward for sample data.
 `pnpm supabase:stop` stops the stack and keeps its data.
+
+### Databases created before the baseline
+
+The schema now starts from one baseline migration,
+`20261129000000_baseline.sql`, which replaced 41 earlier migrations. A database
+built from those already has the same schema, but its migration history still
+lists the old versions, so `supabase migration up` and `supabase db push` refuse
+to run.
+
+If you don't need the data, `pnpm supabase:reset` rebuilds the database from the
+baseline. To keep the data, mark the old versions as reverted and the baseline
+as applied. This changes only the history table, so it is only safe on a
+database that has applied all 41 old migrations. If `supabase migration list`
+shows any missing, apply them first from a checkout of commit `60c0f02`, the
+last one before the baseline. Then run:
+
+```sh
+pnpm exec supabase migration repair --local --status reverted \
+  20260823190000 20260823220000 20260823233000 20260823234500 \
+  20260824010000 20260824011000 20260824020000 20260824030000 \
+  20260824040000 20260824050000 20260824060000 20260824061000 \
+  20260824062000 20260824063000 20260824064000 20260824065000 \
+  20260825010000 20260825120000 20260825130000 20260825140000 \
+  20260825141000 20260825142000 20260825143000 20260825144000 \
+  20260826010000 20260914010000 20260915000000 20260917010000 \
+  20261104010000 20261105010000 20261105020000 20261105030000 \
+  20261105040000 20261105050000 20261105060000 20261105070000 \
+  20261105080000 20261105090000 20261105100000 20261122010000 \
+  20261122020000
+pnpm exec supabase migration repair --local --status applied 20261129000000
+pnpm exec supabase migration list --local
+```
+
+The list should show only `20261129000000`, in both the Local and Remote columns. For a
+hosted project, run the same commands with `--linked` instead of `--local`, after
+the same check.
+
+Such a database also keeps an unused `inbound-emails` storage bucket from the
+removed email pipeline. It is harmless, and you can delete it from the Storage
+page in Supabase Studio.
 
 ## Troubleshooting
 

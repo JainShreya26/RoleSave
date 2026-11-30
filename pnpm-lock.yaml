@@ -136,6 +136,9 @@ importers:
       '@types/node':
         specifier: ^24
         version: 24.13.3
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4
         version: 4.23.15
@@ -175,12 +178,6 @@ importers:
       typescript:
         specifier: ^5
         version: 5.9.3
-
-  spikes/mhtml-capture:
-    dependencies:
-      '@rolesave/converter':
-        specifier: workspace:*
-        version: link:../../apps/converter
 
 packages:
 

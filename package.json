@@ -1,6 +1,7 @@
 {
   "name": "rolesave",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@11.19.0",
   "engines": {
     "node": ">=24"
@@ -17,8 +18,6 @@
     "lint": "pnpm --recursive --if-present run lint",
     "mhtml:image:build": "docker build -f apps/converter/Dockerfile -t rolesave-mhtml-converter:local .",
     "seed:demo": "pnpm --filter @rolesave/worker seed:demo",
-    "spike:mhtml:serve": "node spikes/mhtml-capture/scripts/server.mjs",
-    "spike:mhtml:verify-server": "node spikes/mhtml-capture/scripts/verify-server.mjs",
     "supabase:reset": "supabase db reset",
     "supabase:start": "supabase start",
     "supabase:status": "supabase status",
@@ -26,7 +25,6 @@
     "test": "pnpm --recursive --if-present run test",
     "test:authorization": "pnpm --filter @rolesave/worker test:authorization",
     "test:e2e": "pnpm --filter @rolesave/web test:e2e",
-    "test:fingerprint": "bash scripts/test-fingerprint.sh",
     "typecheck": "pnpm --recursive --if-present run typecheck"
   },
   "devDependencies": {

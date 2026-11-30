@@ -13,6 +13,7 @@ import {
   type CaptureJobInput,
   type CaptureQueueJobInput,
 } from "@rolesave/validation";
+import { convertWithSidecar, type CaptureMetadata } from "./converter-socket";
 
 const executeFile = promisify(execFile);
 const converterScript = path.resolve(
@@ -20,6 +21,7 @@ const converterScript = path.resolve(
   "../../converter/src/convert.mjs",
 );
 const defaultConverterImage = "rolesave-mhtml-converter:local";
+const defaultConverterSocket = "/run/rolesave-converter/converter.sock";
 
 interface ConverterInvocation {
   command: string;
@@ -183,7 +185,8 @@ export function describeCaptureFailure(error: unknown): CaptureFailure {
   if (failure.killed === true || failure.signal === "SIGKILL") {
     return { message: "Making the PDF took too long.", retryable: true };
   }
-  const couldNotStart = typeof failure.syscall === "string" && failure.syscall.startsWith("spawn");
+  const couldNotStart = typeof failure.syscall === "string"
+    && (failure.syscall.startsWith("spawn") || failure.syscall === "connect");
   if (couldNotStart || (typeof failure.code === "number" && containerRuntimeExitCodes.has(failure.code))) {
     return { message: "The PDF converter is not available right now.", retryable: true };
   }
@@ -333,45 +336,57 @@ function toQueueJob(row: ClaimedJobRow): CaptureQueueJobInput {
   return job;
 }
 
-async function convertAndUpload(job: CaptureQueueJobInput, client: SupabaseClient): Promise<CaptureResult> {
+/**
+ * Turns a saved page into a PDF. "socket" asks the converter sidecar of the
+ * Docker Compose setup. "container" starts a fresh converter container for the
+ * page, and "local" runs the converter directly, for development only.
+ */
+export async function convertCapture(
+  mhtml: Buffer,
+  metadata: CaptureMetadata,
+  runtime = process.env.MHTML_CONVERTER_RUNTIME ?? "container",
+): Promise<Buffer> {
+  if (runtime === "socket") {
+    return convertWithSidecar(process.env.MHTML_CONVERTER_SOCKET || defaultConverterSocket, mhtml, metadata);
+  }
+
   const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "rolesave-worker-"));
-  const inputPath = path.join(temporaryDirectory, "capture.mhtml");
-  const outputPath = path.join(temporaryDirectory, "job-description.pdf");
-  const metadataPath = path.join(temporaryDirectory, "metadata.json");
-
   try {
-    const download = await client.storage.from("temporary-captures").download(job.temporaryStoragePath);
-    if (download.error) throw download.error;
-    await fs.writeFile(inputPath, Buffer.from(await download.data.arrayBuffer()));
-    await fs.writeFile(metadataPath, JSON.stringify({
-      capturedAt: job.capturedAt,
-      company: job.company,
-      originalUrl: job.originalUrl,
-      position: job.position,
-    }), { mode: 0o600 });
-
-    const invocation = createConverterInvocation(temporaryDirectory);
+    await fs.writeFile(path.join(temporaryDirectory, "capture.mhtml"), mhtml);
+    await fs.writeFile(path.join(temporaryDirectory, "metadata.json"), JSON.stringify(metadata), { mode: 0o600 });
+    const invocation = createConverterInvocation(temporaryDirectory, runtime);
     await executeFile(invocation.command, invocation.args, {
       killSignal: "SIGKILL",
       maxBuffer: 1024 * 1024,
       timeout: 120_000,
     });
-
-    const pdf = await fs.readFile(outputPath);
-    const upload = await client.storage.from("job-descriptions").upload(job.outputStoragePath, pdf, {
-      cacheControl: "3600",
-      contentType: "application/pdf",
-      upsert: false,
-    });
-    if (upload.error) throw upload.error;
-
-    return {
-      checksumSha256: createHash("sha256").update(pdf).digest("hex"),
-      fileSizeBytes: pdf.byteLength,
-    };
+    return await fs.readFile(path.join(temporaryDirectory, "job-description.pdf"));
   } finally {
     await fs.rm(temporaryDirectory, { force: true, recursive: true });
   }
+}
+
+async function convertAndUpload(job: CaptureQueueJobInput, client: SupabaseClient): Promise<CaptureResult> {
+  const download = await client.storage.from("temporary-captures").download(job.temporaryStoragePath);
+  if (download.error) throw download.error;
+  const pdf = await convertCapture(Buffer.from(await download.data.arrayBuffer()), {
+    capturedAt: job.capturedAt,
+    company: job.company,
+    originalUrl: job.originalUrl,
+    position: job.position,
+  });
+
+  const upload = await client.storage.from("job-descriptions").upload(job.outputStoragePath, pdf, {
+    cacheControl: "3600",
+    contentType: "application/pdf",
+    upsert: false,
+  });
+  if (upload.error) throw upload.error;
+
+  return {
+    checksumSha256: createHash("sha256").update(pdf).digest("hex"),
+    fileSizeBytes: pdf.byteLength,
+  };
 }
 
 export async function runWorkerOnce(client: SupabaseClient, convert = convertAndUpload): Promise<boolean> {
@@ -433,7 +448,7 @@ async function startWorker() {
   const serverKey = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serverKey) {
     throw new Error(
-      "Add SUPABASE_SECRET_KEY to apps/web/.env.local before starting the worker.",
+      "Set SUPABASE_URL and SUPABASE_SECRET_KEY, or add them to apps/web/.env.local, before starting the worker.",
     );
   }
 
@@ -447,13 +462,13 @@ async function startWorker() {
 
   while (true) {
     const captureProcessed = await runWorkerOnce(client).catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
+      console.error(errorMessage(error));
       return false;
     });
     let cleanedPayloads = 0;
     if (Date.now() >= nextCleanupAt) {
       cleanedPayloads = await cleanupStoredPayloads(client).catch((error: unknown) => {
-        console.error(`Stored payload cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`Stored payload cleanup failed: ${errorMessage(error)}`);
         return 0;
       });
       cleanedPayloads += await cleanupRetiredPayloads(client).catch((error: unknown) => {
@@ -461,14 +476,14 @@ async function startWorker() {
         return 0;
       });
       await expireAbandonedUploads(client).catch((error: unknown) => {
-        console.error(`Abandoned upload cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`Abandoned upload cleanup failed: ${errorMessage(error)}`);
       });
       nextCleanupAt = Date.now() + 60_000;
     }
     let retentionWork = 0;
     if (Date.now() >= nextRetentionAt) {
       const retention = await enforceOperationalRetention(client).catch((error: unknown) => {
-        console.error(`Operational retention failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`Operational retention failed: ${errorMessage(error)}`);
         return null;
       });
       retentionWork = retention
@@ -485,7 +500,7 @@ async function startWorker() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   startWorker().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(errorMessage(error));
     process.exitCode = 1;
   });
 }

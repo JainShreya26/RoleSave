@@ -2,13 +2,15 @@
   "name": "@rolesave/worker",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit",
+    "bundle": "node scripts/bundle.mjs",
     "dev": "tsx watch --env-file-if-exists=../web/.env.local --env-file-if-exists=../web/.env.development.local src/index.ts",
     "start": "tsx --env-file-if-exists=../web/.env.local src/index.ts",
     "test:authorization": "tsx --env-file-if-exists=../web/.env.local --env-file-if-exists=../web/.env.development.local scripts/verify-authorization.ts",
-    "test": "tsx --test src/index.test.ts",
+    "test": "tsx --test src/index.test.ts src/converter-socket.test.ts",
     "typecheck": "tsc --noEmit",
     "seed:demo": "tsx --env-file-if-exists=../web/.env.local --env-file-if-exists=../web/.env.development.local scripts/seed-demo.ts"
   },
@@ -19,6 +21,7 @@
   "devDependencies": {
     "@rolesave/config": "workspace:*",
     "@types/node": "^24",
+    "esbuild": "^0.28.2",
     "tsx": "^4",
     "typescript": "^5"
   }

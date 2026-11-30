@@ -1,7 +1,7 @@
 import { captureJob, saveTabAsMhtml } from "./capture.ts";
 import { rememberPendingApplication } from "./pending.ts";
 import { describeError, isSaveRequest, recordSaveAttempt, removeSaveAttempt, type SaveRequest, type SaveResponse } from "./saves.ts";
-import { supabase } from "./supabase.ts";
+import { connectedSupabase } from "./supabase.ts";
 
 // A popup closes as soon as the user clicks away, so saving runs here, where it
 // can finish on its own.
@@ -14,6 +14,9 @@ function keepAliveWhileSaving() {
 }
 
 async function saveJob(request: SaveRequest): Promise<SaveResponse> {
+  const connected = await connectedSupabase();
+  if (!connected) return { error: "Connect RoleSave to your server first.", ok: false };
+  const supabase = connected.client;
   const { data } = await supabase.auth.getSession();
   const userId = data.session?.user.id;
   if (!userId) return { error: "Sign in again to save this job.", ok: false };

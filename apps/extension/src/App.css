@@ -36,3 +36,9 @@ button:disabled { cursor:not-allowed; opacity:.6; }
 .pending-actions .mark { padding:6px 10px; color:#172642; background:#eef1f5; }
 .pending-actions .mark:hover { background:#e2e7ed; }
 .pending-actions .dismiss { padding:6px 2px; color:#7a8595; background:transparent; }
+.page-card p.wrap { white-space:normal; }
+.hint { margin:12px 0 0; color:#7b8798; font-size:11px; line-height:1.5; text-align:center; }
+.hint a, .inline-link { color:#3f6fbd; text-decoration:none; }
+.hint a:hover, .inline-link:hover { text-decoration:underline; }
+.inline-link { padding:0; background:transparent; font-size:inherit; font-weight:650; }
+.server-hint { margin-top:6px; color:#8b95a4; font-size:10px; }

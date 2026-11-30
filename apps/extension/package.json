@@ -2,6 +2,7 @@
   "name": "@rolesave/extension",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +10,7 @@
     "build:dev": "tsc -b && vite build --mode development",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test src/detect.test.ts src/pending.test.ts src/saves.test.ts src/capture.test.ts",
+    "test": "node --test src/detect.test.ts src/pending.test.ts src/saves.test.ts src/capture.test.ts src/server.test.ts",
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {

@@ -9,20 +9,25 @@ Save a job description from the browser, mark the role as applied, and update it
 status yourself as confirmations, assessments, interviews, rejections, or offers
 arrive.
 
+RoleSave runs on your own computer, free, with no account anywhere else. Your job
+search stays with you. [Run it in three commands.](#run-rolesave)
+
 ![RoleSave landing page with the headline "Keep the details. Lose the spreadsheet." beside the sign-in form](docs/media/landing-hero.webp)
 
 ## Contents
 
 - [What RoleSave does](#what-rolesave-does)
 - [How it works](#how-it-works)
+- [Run RoleSave](#run-rolesave)
 - [Chrome extension](#chrome-extension)
 - [Project structure](#project-structure)
 - [Technology](#technology)
-- [Getting started](#getting-started)
+- [Development](#development)
 - [Common commands](#common-commands)
 - [Documentation](#documentation)
 - [Status](#status)
 - [Privacy](#privacy)
+- [License](#license)
 
 ## What RoleSave does
 
@@ -40,8 +45,9 @@ write cover letters, or recommend jobs.
 
 ![A run through the landing page's interactive demo: adding the extension, saving a job, marking it as applied, and tracking the outcome](docs/media/rolesave-demo.webp)
 
-1. **Add the extension.** Create an account, install the Chrome extension, and sign in
-   with the same email and password.
+1. **Add the extension.** Run RoleSave, create an account, install the Chrome
+   extension, and connect it to your RoleSave. Sign in with the same email and
+   password.
 2. **Save the job.** Open a job posting and click **Save job description**. The
    extension captures the page, and the background worker converts it into a PDF in an
    isolated container, so the original listing is preserved even after it goes offline.
@@ -59,6 +65,26 @@ offers a retry. Failed saves also appear under **Processing issues** in the side
 Reminders are in-app only. They appear while the dashboard is open or the next
 time you visit; RoleSave does not send email or browser notifications.
 
+## Run RoleSave
+
+You need [Docker](https://www.docker.com/products/docker-desktop/) running, git,
+and about 6 GB of disk. Then:
+
+```sh
+git clone https://github.com/JainShreya26/RoleSave.git
+cd RoleSave/deploy
+./rolesave setup
+```
+
+Press Enter at each question. When setup finishes, open
+[http://localhost:8080](http://localhost:8080), create your account, and connect
+the extension to `localhost:8080`. Only your computer can reach it.
+
+`./rolesave backup` saves everything to one file, and `./rolesave upgrade`
+updates to the newest version. To keep RoleSave running while your computer is
+off, or to open it from your phone, move it to a server or a computer at home
+later. The [self-hosting guide](docs/SELF_HOSTING.md) covers all of it.
+
 ## Chrome extension
 
 ![The landing page's Chrome extension section, headed "Save a role from the page you're on."](docs/media/landing-extension.webp)
@@ -68,8 +94,11 @@ anything it got wrong, and saves the page to your account. Saving carries on in 
 background, even if you close the popup. You can also add roles by hand from the
 dashboard.
 
-The extension is coming soon to the Chrome Web Store. Until then, build it and load it
-unpacked, as described in [Getting started](#getting-started).
+The first time you open it, it asks for your RoleSave's address and asks Chrome to
+let it reach that one address, so one extension works with everyone's own server.
+It is coming soon to the Chrome Web Store. Until then, load it unpacked from the zip
+on the [latest release](https://github.com/JainShreya26/RoleSave/releases), as the
+[self-hosting guide](docs/SELF_HOSTING.md#connect-the-extension) describes.
 
 ## Project structure
 
@@ -79,14 +108,13 @@ apps/
   extension/   Chrome extension for saving roles and capturing job pages
   web/         Next.js landing page, dashboard, authentication, and end-to-end tests
   worker/      Background worker that runs the converter, plus test and demo scripts
+deploy/        Docker Compose setup and the ./rolesave script for running it yourself
 packages/
   config/      Shared configuration
   types/       Shared TypeScript types
   validation/  Shared input validation
 supabase/      Local configuration, migrations, email templates, and database tests
-spikes/        Earlier technical experiments
-scripts/       SQL test runner
-docs/          Local development guide, feature map, and README media
+docs/          Self-hosting and development guides, feature map, and README media
 ```
 
 ## Technology
@@ -96,8 +124,12 @@ docs/          Local development guide, feature map, and README media
 - React and Vite for the Manifest V3 Chrome extension
 - Supabase for authentication, PostgreSQL, and private file storage
 - Chromium in a disposable, networkless Docker or Podman container for PDF conversion
+- Docker Compose and Caddy for running it yourself, with a trimmed Supabase
 
-## Getting started
+## Development
+
+This sets RoleSave up for changing its code. To use RoleSave, see
+[Run RoleSave](#run-rolesave) instead.
 
 ### Prerequisites
 
@@ -147,7 +179,8 @@ pnpm --filter @rolesave/extension build:dev
 ```
 
 Then open `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and
-choose `apps/extension/dist`. Sign in with the same account you use on the dashboard.
+choose `apps/extension/dist`. It suggests the local dashboard on its connect screen.
+Sign in with the same account you use on the dashboard.
 
 For detailed Supabase and local setup instructions, see
 [Local development](docs/LOCAL_DEVELOPMENT.md).
@@ -171,10 +204,11 @@ For detailed Supabase and local setup instructions, see
 | `pnpm lint` | Run configured linters |
 | `pnpm build` | Build all buildable workspaces |
 | `pnpm supabase:reset` | Recreate local data from migrations and seed data |
-| `pnpm test:fingerprint` | Run the fingerprint SQL tests against a disposable database |
+| `pnpm exec supabase test db supabase/tests/database` | Run the database tests (pgTAP), including duplicate matching |
 
 ## Documentation
 
+- [Self-hosting guide](docs/SELF_HOSTING.md)
 - [Local development guide](docs/LOCAL_DEVELOPMENT.md)
 - [Feature map](docs/FEATURES.md)
 - [Extension README](apps/extension/README.md)
@@ -183,12 +217,16 @@ For detailed Supabase and local setup instructions, see
 
 ## Status
 
-RoleSave is under active MVP development and is not ready for production use. It is
-not hosted yet and the extension is not on the Chrome Web Store yet, so for now it
-runs locally.
+RoleSave is under active development and has no releases yet. You can run it
+yourself today, as above. The extension is not on the Chrome Web Store yet, and there
+is no hosted version: each person runs their own.
 
 ## Privacy
 
 Application data and saved job descriptions can contain sensitive personal
 information. Keep deployments private, use server-only credentials for privileged
 operations, and never commit local environment files or captured job data.
+
+## License
+
+RoleSave is open source under the [MIT License](LICENSE).

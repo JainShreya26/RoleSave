@@ -1,4 +1,5 @@
 import { requireViewer } from "@/lib/auth";
+import { toPublicSupabaseUrl } from "@/lib/supabase/env";
 
 export async function GET(_request: Request, { params }: {
   params: Promise<{ id: string; attachmentId: string }>;
@@ -15,5 +16,5 @@ export async function GET(_request: Request, { params }: {
   const signed = await supabase.storage.from("application-attachments")
     .createSignedUrl(attachment.storage_path, 60);
   if (signed.error || !signed.data) return new Response("File unavailable", { status: 502 });
-  return Response.redirect(signed.data.signedUrl, 302);
+  return Response.redirect(toPublicSupabaseUrl(signed.data.signedUrl), 302);
 }

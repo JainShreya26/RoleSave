@@ -1,14 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { authCookieOptions, getSupabaseEnvironment } from "./env";
+import { getSupabaseEnvironment } from "./env";
 import type { Database } from "./database.types";
 
 export async function refreshSession(request: NextRequest) {
   let response = NextResponse.next({ request });
-  const { key, url } = getSupabaseEnvironment();
+  const { cookieOptions, key, url } = getSupabaseEnvironment();
 
   const supabase = createServerClient<Database>(url, key, {
-    cookieOptions: authCookieOptions,
+    cookieOptions,
     cookies: {
       getAll() {
         return request.cookies.getAll();

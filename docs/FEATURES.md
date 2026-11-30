@@ -22,11 +22,14 @@ A section-by-section map of what RoleSave has today, with the sub-sections under
 
 Location: `apps/extension`. A Manifest V3 popup that signs into the same account as the dashboard.
 
-### 1.1 Sign in
+### 1.1 Connect a server and sign in
+- On first use, asks for the address of the user's RoleSave server, such as `localhost:8080` or `rolesave.example.com`, and reads its settings from `/api/extension-config`. One extension build works with any server.
+- Asks Chrome for access to that server only, and to its Supabase address if that is different. It has no site access before then.
+- Refuses plain `http://` addresses outside this computer and private networks, and any address that isn't a RoleSave server.
+- **Change** next to the server name, shown when signed out, forgets the server and gives back its access.
 - Email and password sign-in using the same Supabase account as the web app.
 - Sign out button in the popup header.
 - **Forgot password?** and **Create account** links open the web app.
-- Shows a build hint if Supabase is not configured.
 
 ### 1.2 Page detection
 - Reads job metadata from the active tab: company, position, URL.
@@ -307,9 +310,17 @@ Location: `supabase/`.
 - `merge_duplicate_applications` consolidates records.
 
 ### 8.5 Migrations
-- Migrations cover the foundation, capture pipeline, email pipeline removal, actions and triage, worker recovery, posting identity, client table grants, plain capture failure messages, and timeline entries for extension saves.
+- One baseline migration, `20261129000000_baseline.sql`, builds the schema that 41 earlier migrations built: the foundation, capture pipeline, email pipeline removal, actions and triage, worker recovery, posting identity, client table grants, plain capture failure messages, and timeline entries for extension saves.
+- `privileges.test.sql` pins which roles can call each function and use each table, so a new one is closed until a migration grants access.
 
 ---
+
+### 8.6 Self-hosting
+- `deploy/compose.yaml` runs RoleSave with a trimmed Supabase (Postgres, auth, the database API, and storage), Caddy in front on one address, and a migration step on every start.
+- The default setup serves `http://localhost:8080` to this computer only. A domain gets HTTPS from Let's Encrypt through Caddy, or a proxy or tunnel can handle HTTPS.
+- The converter runs as a sidecar with no network. It takes one page over a Unix socket shared only with the worker, then exits and is replaced.
+- `deploy/rolesave` creates the secrets and runs setup, start and stop, logs, accounts, backups, restores, and upgrades.
+- Images for x86 and ARM are published to GitHub Container Registry. Without them, `./rolesave start` builds from the checkout.
 
 ## 9. Shared Packages
 
@@ -336,13 +347,14 @@ Location: `supabase/`.
 | Quality | `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build` | Test, type-check, lint, and build |
 | Security | `pnpm test:authorization` | Two-user isolation tests |
 | Database | `pnpm supabase:start`, `pnpm supabase:reset` | Local Supabase lifecycle |
-| Database | `pnpm test:fingerprint` | Fingerprint SQL tests |
+| Database | `pnpm exec supabase test db supabase/tests/database` | Database tests (pgTAP), including duplicate matching |
 | Converter | `pnpm mhtml:image:build` | Build the isolated converter image |
 | Converter | `pnpm converter:verify`, `pnpm converter:verify:image` | Check the converter with local Chrome, or inside its container |
 | End to end | `pnpm test:e2e` | Browser tests against the running stack |
 | Demo data | `pnpm seed:demo` | Create a local demo account with sample roles |
+| Self-hosting | `deploy/rolesave setup`, `deploy/rolesave start --build` | Run the Docker Compose setup, built from the checkout |
 
-CI runs from `.github/workflows/ci.yml`: quality checks, database tests, and end-to-end tests against a production build. The `spikes/` folder holds earlier technical experiments.
+CI runs from `.github/workflows/ci.yml`: quality checks, database tests, end-to-end tests against a production build, and the end-to-end and authorization tests against the self-hosted stack. `images.yml` publishes the Docker images, and `release.yml` attaches the extension zip to each release.
 
 ---
 

@@ -1,4 +1,5 @@
-import { createClient, type SupportedStorage } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient, type SupportedStorage } from "@supabase/supabase-js";
+import { readServerConfig, type ServerConfig } from "./server.ts";
 
 const storage: SupportedStorage = {
   async getItem(key) {
@@ -13,18 +14,28 @@ const storage: SupportedStorage = {
   },
 };
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+let cached: { client: SupabaseClient; key: string } | null = null;
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
+/**
+ * The client for the server this extension is connected to. Supabase keeps a
+ * separate session for each server address, so switching servers never mixes
+ * up accounts.
+ */
+export function supabaseFor(config: ServerConfig): SupabaseClient {
+  const key = `${config.supabaseUrl} ${config.supabaseKey}`;
+  if (cached?.key !== key) {
+    cached = {
+      client: createClient(config.supabaseUrl, config.supabaseKey, {
+        auth: { autoRefreshToken: true, detectSessionInUrl: false, persistSession: true, storage },
+      }),
+      key,
+    };
+  }
+  return cached.client;
+}
 
-export const supabase = createClient(supabaseUrl || "https://invalid.supabase.co", supabaseKey || "invalid", {
-  auth: {
-    autoRefreshToken: true,
-    detectSessionInUrl: false,
-    persistSession: true,
-    storage,
-  },
-});
-
-export const webAppUrl = import.meta.env.VITE_WEB_APP_URL as string;
+/** The connected server's client, or null before someone connects one. */
+export async function connectedSupabase() {
+  const config = await readServerConfig();
+  return config ? { client: supabaseFor(config), config } : null;
+}

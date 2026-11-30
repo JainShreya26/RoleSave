@@ -5,5 +5,8 @@
 **/node_modules
 **/.next
 **/dist
-spikes/mhtml-capture/captures
-spikes/mhtml-capture/output
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+**/.DS_Store
+deploy/backups

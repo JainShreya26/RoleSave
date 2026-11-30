@@ -2,15 +2,15 @@ import "server-only";
 
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { authCookieOptions, getSupabaseEnvironment } from "./env";
+import { getSupabaseEnvironment } from "./env";
 import type { Database } from "./database.types";
 
 export async function createClient() {
   const cookieStore = await cookies();
-  const { key, url } = getSupabaseEnvironment();
+  const { cookieOptions, key, url } = getSupabaseEnvironment();
 
   return createServerClient<Database>(url, key, {
-    cookieOptions: authCookieOptions,
+    cookieOptions,
     cookies: {
       getAll() {
         return cookieStore.getAll();

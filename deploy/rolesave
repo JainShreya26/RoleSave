@@ -1,0 +1,481 @@
+#!/usr/bin/env bash
+# Sets up and runs a self-hosted RoleSave. Run ./rolesave help for the commands.
+# See docs/SELF_HOSTING.md for the full guide.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+env_file=".env"
+project="${COMPOSE_PROJECT_NAME:-rolesave}"
+compose=(docker compose --project-name "$project")
+db_image="public.ecr.aws/supabase/postgres:17.6.1.155"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Usage: ./rolesave <command>
+
+  setup            Choose where RoleSave runs, create secrets, and start it.
+                   Run it again to change the address or email settings.
+  start [--build]  Start RoleSave, or apply changes to .env. --build builds the
+                   images from this checkout instead of downloading them.
+  stop             Stop RoleSave. Your data stays.
+  status           Show what is running.
+  logs [service]   Follow the logs, for example ./rolesave logs worker.
+  add-user         Create an account, even when sign-ups are turned off.
+  set-password     Choose a new password for an account.
+  backup [folder]  Save the database, files, and .env to backups/ (or folder).
+  restore <file>   Replace everything with a backup.
+  upgrade          Back up, update to the newest version, and restart.
+
+Options for setup: --yes (use defaults, no questions), --no-start.
+Values already in the environment are used without asking: ROLESAVE_URL,
+SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_ADMIN_EMAIL, DISABLE_SIGNUP.
+EOF
+}
+
+require_docker() {
+  command -v docker >/dev/null || fail "Docker is not installed. See https://docs.docker.com/get-docker/"
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is needed (the 'docker compose' command)."
+  docker info >/dev/null 2>&1 || fail "Docker is installed but not running. Start it and try again."
+}
+
+load_env() {
+  [ -f "$env_file" ] || fail "There is no .env yet. Run ./rolesave setup first."
+  set -a
+  # shellcheck disable=SC1090
+  . "./$env_file"
+  set +a
+}
+
+random_hex() { openssl rand -hex "$1"; }
+base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# A Supabase API key: a JWT for a database role, signed with JWT_SECRET.
+api_key() {
+  local role="$1" header payload signature now
+  now="$(date +%s)"
+  header="$(printf '{"alg":"HS256","typ":"JWT"}' | base64url)"
+  payload="$(printf '{"role":"%s","iss":"supabase","iat":%s,"exp":%s}' "$role" "$now" "$((now + 20 * 365 * 24 * 3600))" | base64url)"
+  signature="$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -hmac "$JWT_SECRET" -binary | base64url)"
+  printf '%s.%s.%s' "$header" "$payload" "$signature"
+}
+
+# The image tag that matches this checkout: a release tag if HEAD has one,
+# otherwise the newest build of main.
+detect_version() {
+  local tag
+  if tag="$(git describe --tags --exact-match 2>/dev/null)"; then
+    printf '%s' "${tag#v}"
+  else
+    printf 'main'
+  fi
+}
+
+ask() {
+  local prompt="$1" default="$2" answer
+  if [ "$assume_yes" = 1 ] || [ ! -t 0 ]; then
+    printf '%s' "$default"
+    return
+  fi
+  read -r -p "$prompt [$default]: " answer </dev/tty
+  printf '%s' "${answer:-$default}"
+}
+
+quote_env() {
+  case "$2" in
+    *"'"*) fail "$1 cannot contain a single quote (')." ;;
+  esac
+  printf "%s='%s'\n" "$1" "$2"
+}
+
+cmd_setup() {
+  assume_yes=0
+  local start_now=1 existing=0 mode answer domain port
+  for argument in "$@"; do
+    case "$argument" in
+      --yes | -y) assume_yes=1 ;;
+      --no-start) start_now=0 ;;
+      *) fail "Unknown option for setup: $argument" ;;
+    esac
+  done
+  command -v openssl >/dev/null || fail "openssl is needed to create secrets. Install it and try again."
+  require_docker
+
+  # Settings already in the environment win over .env, which wins over defaults.
+  local preset_url="${ROLESAVE_URL:-}" preset_smtp_host="${SMTP_HOST:-}" preset_signup="${DISABLE_SIGNUP:-}"
+  local presets="" name
+  for name in ROLESAVE_URL SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_ADMIN_EMAIL SMTP_SENDER_NAME DISABLE_SIGNUP; do
+    if [ -n "${!name:-}" ]; then
+      presets="$presets $name"
+      eval "local preset_value_$name=\"\${$name}\""
+    fi
+  done
+  if [ -f "$env_file" ]; then
+    existing=1
+    load_env
+    say "Found .env. Your secrets stay the same; only the settings you change are updated."
+  fi
+  for name in $presets; do
+    eval "$name=\"\$preset_value_$name\""
+  done
+
+  if [ "$existing" = 0 ]; then
+    POSTGRES_PASSWORD="$(random_hex 24)"
+    JWT_SECRET="$(random_hex 32)"
+    ANON_KEY="$(api_key anon)"
+    SERVICE_ROLE_KEY="$(api_key service_role)"
+  fi
+
+  if [ -n "$preset_url" ]; then
+    mode=""
+  else
+    say ""
+    say "Where will people open RoleSave?"
+    say "  1) Only on this computer, at http://localhost:8080"
+    say "  2) On a domain name, with HTTPS from Let's Encrypt (needs ports 80 and 443)"
+    say "  3) Behind another proxy or tunnel that already handles HTTPS"
+    case "${ROLESAVE_URL:-}" in
+      https://*) answer="$(ask "Choose 1, 2, or 3" "$([ "${CADDY_SITE_ADDRESS:-:80}" = ":80" ] && echo 3 || echo 2)")" ;;
+      *) answer="$(ask "Choose 1, 2, or 3" 1)" ;;
+    esac
+    mode="$answer"
+  fi
+
+  local default_port=8080 bind="127.0.0.1:"
+  case "${HTTP_PORT:-}" in 127.0.0.1:*) default_port="${HTTP_PORT#127.0.0.1:}" ;; esac
+  case "$mode" in
+    1)
+      port="$(ask "Port on this computer" "$default_port")"
+      case "$port" in '' | *[!0-9]*) port=8080 ;; esac
+      ROLESAVE_URL="http://localhost:$port"
+      ;;
+    2)
+      domain="$(ask "Domain name, already pointing at this server" "$(printf '%s' "${ROLESAVE_URL:-}" | sed -E 's#^https?://##; s#/.*$##; s#^localhost(:[0-9]+)?$##')")"
+      domain="$(printf '%s' "$domain" | sed -E 's#^https?://##; s#/.*$##')"
+      [ -n "$domain" ] || fail "A domain name is needed for HTTPS."
+      ROLESAVE_URL="https://$domain"
+      ;;
+    3)
+      domain="$(ask "Public address, starting with https://" "${ROLESAVE_URL:-https://}")"
+      ROLESAVE_URL="${domain%/}"
+      port="$(ask "Port your proxy forwards to on this computer" "$default_port")"
+      case "$port" in '' | *[!0-9]*) port=8080 ;; esac
+      ;;
+    "") ;;
+    *) fail "Choose 1, 2, or 3." ;;
+  esac
+  ROLESAVE_URL="${ROLESAVE_URL%/}"
+  case "$ROLESAVE_URL" in
+    http://* | https://*) ;;
+    *) fail "ROLESAVE_URL must start with http:// or https://, for example http://localhost:8080." ;;
+  esac
+
+  # Caddy answers on port 80 inside Docker. For a domain it also gets the
+  # certificate and serves HTTPS on 443.
+  if [ "$mode" = 2 ] || { [ -z "$mode" ] && [ "${ROLESAVE_URL#https://}" != "$ROLESAVE_URL" ] && [ "${CADDY_SITE_ADDRESS:-}" != ":80" ]; }; then
+    CADDY_SITE_ADDRESS="$(printf '%s' "$ROLESAVE_URL" | sed -E 's#^https://##')"
+    HTTP_PORT=80
+    HTTPS_PORT=443
+  else
+    CADDY_SITE_ADDRESS=":80"
+    if [ -z "${port:-}" ]; then
+      port="$(printf '%s' "$ROLESAVE_URL" | sed -nE 's#^http://[^/:]+:([0-9]+).*#\1#p')"
+      [ -n "$port" ] || port="$default_port"
+    fi
+    # Only this computer can reach it, unless the address names another host,
+    # such as a computer on your home network. A proxy or tunnel on the same
+    # machine forwards to it.
+    case "$ROLESAVE_URL" in
+      http://localhost* | http://127.0.0.1* | https://*) ;;
+      *) bind="" ;;
+    esac
+    HTTP_PORT="$bind$port"
+    HTTPS_PORT="127.0.0.1:$((port + 1))"
+  fi
+
+  if [ -z "$preset_smtp_host" ] && [ "$assume_yes" = 0 ] && [ -t 0 ]; then
+    say ""
+    say "RoleSave can send account emails (confirming a new address, resetting a"
+    say "password) through an email service such as Resend, Postmark, or Gmail."
+    say "Leave this empty to skip it: new accounts work at once, and"
+    say "./rolesave set-password resets a password instead."
+    SMTP_HOST="$(ask "SMTP server" "${SMTP_HOST:-}")"
+  fi
+  if [ -n "${SMTP_HOST:-}" ]; then
+    if [ "$assume_yes" = 0 ] && [ -t 0 ]; then
+      SMTP_PORT="$(ask "SMTP port" "${SMTP_PORT:-587}")"
+      SMTP_USER="$(ask "SMTP user name" "${SMTP_USER:-}")"
+      if [ -z "${SMTP_PASS:-}" ] || [ "$(ask "Change the SMTP password? (y/n)" n)" = y ]; then
+        read -r -s -p "SMTP password: " SMTP_PASS </dev/tty
+        say ""
+      fi
+      SMTP_ADMIN_EMAIL="$(ask "Send emails from" "${SMTP_ADMIN_EMAIL:-}")"
+    fi
+    MAILER_AUTOCONFIRM=false
+  else
+    MAILER_AUTOCONFIRM=true
+  fi
+
+  if [ -z "$preset_signup" ]; then
+    say ""
+    say "Can anyone who opens RoleSave create an account? If only you use it,"
+    say "answer n and create your account with ./rolesave add-user."
+    answer="$(ask "Allow new sign-ups? (y/n)" "$([ "${DISABLE_SIGNUP:-false}" = true ] && echo n || echo y)")"
+    case "$answer" in
+      n | N | no) DISABLE_SIGNUP=true ;;
+      *) DISABLE_SIGNUP=false ;;
+    esac
+  fi
+
+  umask 077
+  {
+    say "# Written by ./rolesave setup. Keep this file private: it holds the keys to"
+    say "# your data. Run ./rolesave setup again to change settings, then"
+    say "# ./rolesave start to apply them."
+    say ""
+    say "# Where people open RoleSave."
+    quote_env ROLESAVE_URL "$ROLESAVE_URL"
+    quote_env CADDY_SITE_ADDRESS "$CADDY_SITE_ADDRESS"
+    quote_env HTTP_PORT "$HTTP_PORT"
+    quote_env HTTPS_PORT "$HTTPS_PORT"
+    say ""
+    say "# The image version. ./rolesave upgrade updates it."
+    quote_env ROLESAVE_VERSION "${ROLESAVE_VERSION:-$(detect_version)}"
+    quote_env ROLESAVE_IMAGE_PREFIX "${ROLESAVE_IMAGE_PREFIX:-ghcr.io/jainshreya26/rolesave}"
+    say ""
+    say "# Accounts and email."
+    quote_env DISABLE_SIGNUP "$DISABLE_SIGNUP"
+    quote_env MAILER_AUTOCONFIRM "$MAILER_AUTOCONFIRM"
+    quote_env SMTP_HOST "${SMTP_HOST:-}"
+    quote_env SMTP_PORT "${SMTP_PORT:-587}"
+    quote_env SMTP_USER "${SMTP_USER:-}"
+    quote_env SMTP_PASS "${SMTP_PASS:-}"
+    quote_env SMTP_ADMIN_EMAIL "${SMTP_ADMIN_EMAIL:-}"
+    quote_env SMTP_SENDER_NAME "${SMTP_SENDER_NAME:-RoleSave}"
+    say ""
+    say "# Secrets. Changing these after the first start locks you out of your data."
+    quote_env POSTGRES_PASSWORD "$POSTGRES_PASSWORD"
+    quote_env JWT_SECRET "$JWT_SECRET"
+    quote_env ANON_KEY "$ANON_KEY"
+    quote_env SERVICE_ROLE_KEY "$SERVICE_ROLE_KEY"
+  } >"$env_file.new"
+  mv "$env_file.new" "$env_file"
+  umask 022
+  say ""
+  say "Saved settings to deploy/.env."
+
+  if [ "$start_now" = 1 ]; then
+    cmd_start
+  else
+    say "Run ./rolesave start when you are ready."
+  fi
+}
+
+wait_until_ready() {
+  local web_id status migrate_id
+  say "Waiting for RoleSave to start. The first start sets up the database and takes a minute or two."
+  for _ in $(seq 1 120); do
+    migrate_id="$("${compose[@]}" ps -a -q migrate 2>/dev/null || true)"
+    if [ -n "$migrate_id" ] && [ "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$migrate_id")" = "exited 1" ]; then
+      "${compose[@]}" logs --no-log-prefix migrate | tail -n 30 >&2
+      fail "The database migrations failed. The log above says why."
+    fi
+    web_id="$("${compose[@]}" ps -q web 2>/dev/null || true)"
+    if [ -n "$web_id" ]; then
+      status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$web_id")"
+      if [ "$status" = healthy ]; then
+        say ""
+        say "RoleSave is running at $ROLESAVE_URL"
+        if [ "$DISABLE_SIGNUP" = true ]; then
+          say "Sign-ups are off. Create your account with ./rolesave add-user"
+        fi
+        say "In the RoleSave extension, use this server address: $ROLESAVE_URL"
+        return
+      fi
+    fi
+    sleep 3
+  done
+  "${compose[@]}" ps -a >&2
+  fail "RoleSave did not become ready in 6 minutes. Check ./rolesave logs"
+}
+
+cmd_start() {
+  require_docker
+  load_env
+  "${compose[@]}" pull --quiet --ignore-buildable \
+    || fail "Could not download the Supabase and Caddy images. Check the internet connection."
+  if [ "${1:-}" = --build ] || ! "${compose[@]}" pull --quiet --policy always web worker converter migrate >/dev/null 2>&1; then
+    say "Building the RoleSave images from this checkout. The first build takes several minutes."
+    "${compose[@]}" build
+  fi
+  "${compose[@]}" up -d --remove-orphans
+  wait_until_ready
+}
+
+cmd_stop() {
+  require_docker
+  "${compose[@]}" stop
+}
+
+# Runs a small script inside the web container, which can reach the auth
+# service without going through the public address.
+auth_admin() {
+  load_env
+  "${compose[@]}" exec -T -e "SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" web node --input-type=module -e "$admin_script" "$1"
+}
+
+read_account() {
+  local confirm
+  # Without a terminal, read the email and the password from two input lines.
+  if [ ! -t 0 ]; then
+    IFS= read -r account_email || true
+    IFS= read -r account_password || true
+    [ -n "$account_email" ] || fail "Give the email on the first input line and the password on the second."
+    [ "${#account_password}" -ge 8 ] || fail "Use at least 8 characters."
+    return
+  fi
+  read -r -p "Email: " account_email </dev/tty
+  read -r -s -p "Password (at least 8 characters): " account_password </dev/tty
+  say ""
+  read -r -s -p "Password again: " confirm </dev/tty
+  say ""
+  [ "$account_password" = "$confirm" ] || fail "The passwords do not match."
+  [ "${#account_password}" -ge 8 ] || fail "Use at least 8 characters."
+}
+
+admin_script='
+const [email, password] = (await new Response(process.stdin).text()).split("\n");
+const base = "http://caddy:8000/auth/v1/admin";
+const headers = { apikey: process.env.SERVICE_ROLE_KEY, Authorization: `Bearer ${process.env.SERVICE_ROLE_KEY}`, "Content-Type": "application/json" };
+async function call(path, method, body) {
+  const response = await fetch(`${base}${path}`, { body: body && JSON.stringify(body), headers, method });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.msg || data.message || data.error_description || `HTTP ${response.status}`);
+  return data;
+}
+async function findUser() {
+  for (let page = 1; ; page += 1) {
+    const { users } = await call(`/users?page=${page}&per_page=200`, "GET");
+    const user = users.find((item) => item.email?.toLowerCase() === email.trim().toLowerCase());
+    if (user || users.length < 200) return user;
+  }
+}
+try {
+  if (process.argv[1] === "add-user") {
+    await call("/users", "POST", { email: email.trim(), email_confirm: true, password });
+    console.log("Created the account. Sign in with it now.");
+  } else {
+    const user = await findUser();
+    if (!user) throw new Error("No account uses that email.");
+    await call(`/users/${user.id}`, "PUT", { password });
+    console.log("Changed the password.");
+  }
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+'
+
+cmd_account() {
+  require_docker
+  read_account
+  printf '%s\n%s' "$account_email" "$account_password" | auth_admin "$1"
+}
+
+volume_name() {
+  docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=$1"
+}
+
+cmd_backup() {
+  require_docker
+  load_env
+  local folder="${1:-backups}" stamp file running volumes=() name
+  mkdir -p "$folder"
+  folder="$(cd "$folder" && pwd)"
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  file="rolesave-$stamp.tar.gz"
+  for name in db-data db-config storage-data; do
+    [ -n "$(volume_name "$name")" ] || fail "Found no $name volume for the '$project' project. Has RoleSave been started?"
+    volumes+=(-v "$(volume_name "$name"):/volumes/$name")
+  done
+
+  running="$("${compose[@]}" ps -q db 2>/dev/null || true)"
+  # Postgres must be stopped for its files to be copied as one consistent whole.
+  [ -n "$running" ] && say "Stopping RoleSave for a moment to copy the database files..." && "${compose[@]}" --progress quiet stop
+  if ! docker run --rm "${volumes[@]}" -v "$folder:/backup" -v "$PWD/$env_file:/volumes/env:ro" \
+    --entrypoint tar "$db_image" -czf "/backup/$file" -C /volumes db-data db-config storage-data env; then
+    [ -n "$running" ] && "${compose[@]}" --progress quiet start
+    fail "The backup could not be written."
+  fi
+  chmod 600 "$folder/$file"
+  [ -n "$running" ] && "${compose[@]}" --progress quiet start
+  say "Saved $folder/$file"
+  say "It holds your secrets as well as your data, so keep it somewhere private."
+}
+
+cmd_restore() {
+  require_docker
+  local file="${1:-}" folder name volumes=() answer
+  [ -n "$file" ] && [ -f "$file" ] || fail "Name the backup file, for example ./rolesave restore backups/rolesave-20260101-120000.tar.gz"
+  folder="$(cd "$(dirname "$file")" && pwd)"
+  file="$(basename "$file")"
+  if [ -t 0 ]; then
+    read -r -p "This replaces all current RoleSave data and settings with the backup. Type restore to continue: " answer </dev/tty
+    [ "$answer" = restore ] || fail "Nothing was changed."
+  fi
+
+  # Read the settings first, so a wrong file changes nothing. They come back
+  # too, because the database only opens with its own secrets.
+  docker run --rm -v "$folder:/backup:ro" --entrypoint tar "$db_image" -xzf "/backup/$file" -O env >"$env_file.restored" 2>/dev/null \
+    && [ -s "$env_file.restored" ] || { rm -f "$env_file.restored"; fail "That file is not a RoleSave backup. Nothing was changed."; }
+  chmod 600 "$env_file.restored"
+
+  "${compose[@]}" --progress quiet down --remove-orphans
+  for name in db-data db-config storage-data; do
+    [ -n "$(volume_name "$name")" ] && docker volume rm "$(volume_name "$name")" >/dev/null
+    docker volume create --label "com.docker.compose.project=$project" --label "com.docker.compose.volume=$name" "${project}_$name" >/dev/null
+    volumes+=(-v "${project}_$name:/volumes/$name")
+  done
+  docker run --rm "${volumes[@]}" -v "$folder:/backup:ro" --entrypoint tar "$db_image" \
+    -xzf "/backup/$file" -C /volumes db-data db-config storage-data \
+    || fail "The backup could not be unpacked. Run the restore again before starting RoleSave."
+  mv "$env_file.restored" "$env_file"
+  say "Restored the backup. Starting RoleSave..."
+  cmd_start
+}
+
+cmd_upgrade() {
+  require_docker
+  load_env
+  cmd_backup
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    say "Updating this checkout with git pull..."
+    git pull --ff-only || fail "git pull failed, so nothing was upgraded. Your backup is safe."
+    local version
+    version="$(detect_version)"
+    if [ "$version" != "$ROLESAVE_VERSION" ]; then
+      sed -i.bak -E "s/^ROLESAVE_VERSION=.*/ROLESAVE_VERSION='$version'/" "$env_file" && rm -f "$env_file.bak"
+      say "Moved to version $version."
+    fi
+  fi
+  cmd_start
+}
+
+command="${1:-help}"
+[ "$#" -gt 0 ] && shift
+case "$command" in
+  setup) cmd_setup "$@" ;;
+  start) cmd_start "$@" ;;
+  stop) cmd_stop ;;
+  status) require_docker && "${compose[@]}" ps -a ;;
+  logs) require_docker && "${compose[@]}" logs -f --tail=200 "$@" ;;
+  add-user) cmd_account add-user ;;
+  set-password) cmd_account set-password ;;
+  backup) cmd_backup "$@" ;;
+  restore) cmd_restore "$@" ;;
+  upgrade) cmd_upgrade ;;
+  help | -h | --help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

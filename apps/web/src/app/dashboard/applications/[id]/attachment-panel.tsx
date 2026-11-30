@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ChangeEvent } from "react";
 import { attachmentKindFromName, contentMatchesKind } from "@/lib/attachment-files";
 import type { ApplicationAttachment } from "@/lib/attachments";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, useSupabaseEnvironment } from "@/lib/supabase/client";
 import { deleteAttachmentAction } from "../../attachment-actions";
 import { ConfirmDialog } from "../../confirm-dialog";
 
@@ -23,6 +23,7 @@ export function AttachmentPanel({ applicationId, attachments }: {
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [removing, setRemoving] = useState<ApplicationAttachment | null>(null);
+  const supabaseEnvironment = useSupabaseEnvironment();
 
   // Choosing a file uploads it. There is nothing else to decide, so there is no second button.
   async function upload(event: ChangeEvent<HTMLInputElement>) {
@@ -40,7 +41,7 @@ export function AttachmentPanel({ applicationId, attachments }: {
     setBusy(true);
     setMessage("");
     setError(false);
-    const supabase = createClient();
+    const supabase = createClient(supabaseEnvironment);
     try {
       if (!contentMatchesKind(type, new Uint8Array(await file.arrayBuffer()))) {
         throw new Error(`This file isn't a readable ${type.extension.toUpperCase()}. Try exporting it again.`);

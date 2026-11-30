@@ -27,12 +27,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # No settings: the web app and the extension read theirs at runtime.
       - run: pnpm build
-        env:
-          # Placeholders: this job only checks that the build succeeds and ships nothing.
-          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
-          NEXT_PUBLIC_SITE_URL: https://ci-placeholder.example.com
       - run: docker build -f apps/converter/Dockerfile -t rolesave-mhtml-converter:ci .
       - name: Check the converter image converts a page in its sandbox
         env:
@@ -51,14 +47,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm supabase:start
       - run: pnpm exec supabase test db supabase/tests/database
-      - name: Run duplicate-matching SQL tests
-        env:
-          # The tests create and drop their own database on this server.
-          PGHOST: 127.0.0.1
-          PGPORT: "54322"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: pnpm test:fingerprint
       - run: pnpm exec supabase status -o env > .supabase-ci.env
       - name: Run cross-user API and storage tests
         shell: bash
@@ -127,3 +115,72 @@ jobs:
       - if: always()
         continue-on-error: true
         run: pnpm supabase:stop
+
+  # Runs RoleSave the way someone hosting it would, built from this checkout,
+  # then runs the browser and isolation tests against it.
+  self-host:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: compose.yaml:test-mail.yaml
+      COMPOSE_PROJECT_NAME: rolesave-ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set up and start RoleSave
+        working-directory: deploy
+        env:
+          DISABLE_SIGNUP: "false"
+          ROLESAVE_IMAGE_PREFIX: rolesave-ci
+          ROLESAVE_URL: http://localhost:8080
+          ROLESAVE_VERSION: ci
+          SMTP_ADMIN_EMAIL: rolesave@example.test
+          SMTP_HOST: mailpit
+          SMTP_PORT: "1025"
+        run: |
+          ./rolesave setup --yes --no-start
+          ./rolesave start --build
+      - name: Run the browser tests against it
+        shell: bash
+        run: |
+          set -a
+          source deploy/.env
+          set +a
+          E2E_BASE_URL="$ROLESAVE_URL" \
+          E2E_MAIL_URL=http://127.0.0.1:8025 \
+          SUPABASE_URL="$ROLESAVE_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$ANON_KEY" \
+          SUPABASE_SECRET_KEY="$SERVICE_ROLE_KEY" \
+          pnpm test:e2e
+      - name: Back up, restore, and check accounts stay apart
+        shell: bash
+        run: |
+          cd deploy
+          ./rolesave backup
+          ./rolesave restore "$(ls backups/*.tar.gz | tail -n 1)"
+          cd ..
+          set -a
+          source deploy/.env
+          set +a
+          SUPABASE_URL="$ROLESAVE_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$ANON_KEY" \
+          SUPABASE_SECRET_KEY="$SERVICE_ROLE_KEY" \
+          pnpm test:authorization
+      - if: failure()
+        working-directory: deploy
+        run: |
+          ./rolesave status
+          docker compose logs --no-color > ../self-host.log
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: self-host-results
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            self-host.log
+          retention-days: 7

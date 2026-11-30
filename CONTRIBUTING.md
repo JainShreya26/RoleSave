@@ -6,7 +6,7 @@ without asking first.
 
 ## Set up
 
-Follow [Getting started](README.md#getting-started) and the
+Follow [Development](README.md#development) and the
 [local development guide](docs/LOCAL_DEVELOPMENT.md). In short:
 
 ```sh
@@ -36,14 +36,11 @@ also run the suites that need local Supabase:
 
 ```sh
 pnpm exec supabase test db supabase/tests/database
-pnpm test:fingerprint
 pnpm test:authorization
 pnpm test:e2e
 ```
 
-`pnpm test:fingerprint` needs `PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres`
-to use the Supabase database. `pnpm test:e2e` needs the web app and worker
-running (`pnpm dev`).
+`pnpm test:e2e` needs the web app and worker running (`pnpm dev`).
 
 If you changed the converter, rebuild and check the image:
 
@@ -52,8 +49,23 @@ pnpm mhtml:image:build
 pnpm converter:verify:image
 ```
 
+If you changed `deploy/`, a Dockerfile, or how the apps read their settings,
+build and start the self-hosted stack from your checkout, as CI does:
+
+```sh
+cd deploy
+ROLESAVE_URL=http://localhost:8080 ./rolesave setup --yes --no-start
+./rolesave start --build
+```
+
+`./rolesave stop` stops it. `deploy/.env` holds its secrets and is never
+committed.
+
 ## Database changes
 
+- The schema starts from one baseline,
+  `supabase/migrations/20261129000000_baseline.sql`. Every change after it is a
+  new migration.
 - Add a new migration with `pnpm exec supabase migration new <name>`. Never edit
   a migration that has already been merged, because existing databases will not
   run it again.
@@ -65,8 +77,16 @@ pnpm converter:verify:image
   `fail_capture_upload`, and `mark_application_applied`. Do not rename or remove
   them.
 - Add or update a pgTAP test in `supabase/tests/database` for any new rule.
+- `privileges.test.sql` lists which roles can call each function and use each
+  table. A new function or table fails it until you add its row, so decide who
+  should have access on purpose.
 - Regenerate `apps/web/src/lib/supabase/database.types.ts` with
   `pnpm exec supabase gen types typescript --local` after schema changes.
+
+## The extension and the server
+
+Released extensions talk to servers of every version. `/api/extension-config`
+and the capture functions above may gain fields, but never lose or rename one.
 
 ## Writing style
 
@@ -83,8 +103,27 @@ pnpm converter:verify:image
 - Update the README or `docs/` when a command, setting, or feature changes, and
   add a line to [CHANGELOG.md](CHANGELOG.md) under **Unreleased**.
 
+## Releasing
+
+1. Update the versions in `apps/extension/package.json` and the other
+   `package.json` files, and move **Unreleased** in the changelog under the new
+   version.
+2. Tag the commit, for example `git tag v0.2.0`, and push the tag.
+3. `.github/workflows/images.yml` publishes the Docker images to GitHub
+   Container Registry, tagged `0.2.0`, `0.2`, and `latest`. Each push to `main`
+   also updates the `main` tag. New packages start private: make each
+   `rolesave-*` package public once, in the repository's **Packages** settings,
+   so people can download them.
+4. `.github/workflows/release.yml` creates the GitHub release with the extension
+   zip. Upload that zip to the Chrome Web Store.
+
 ## Reporting problems
 
 Use the issue templates for bugs and ideas. Report security problems privately,
 as described in [SECURITY.md](SECURITY.md). Everyone taking part is expected to
 follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+RoleSave is released under the [MIT License](LICENSE). By contributing, you
+agree that your contributions are licensed under it too.

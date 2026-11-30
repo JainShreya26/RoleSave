@@ -20,9 +20,165 @@ import {
   saveAttemptsStorageKey,
   type SaveAttempt,
 } from "./saves";
-import { isSupabaseConfigured, supabase, webAppUrl } from "./supabase";
+import {
+  fetchServerConfig,
+  forgetServerConfig,
+  normalizeServerAddress,
+  originPatterns,
+  readServerConfig,
+  saveServerConfig,
+  ServerAddressError,
+  type ServerConfig,
+} from "./server";
+import { supabaseFor } from "./supabase";
+
+// Development builds suggest the local dashboard. A release suggests nothing.
+const suggestedServer = import.meta.env.VITE_DEFAULT_SERVER_URL as string;
 
 export default function App() {
+  // Undefined while the saved server is being read.
+  const [server, setServer] = useState<ServerConfig | null | undefined>(undefined);
+
+  useEffect(() => {
+    void readServerConfig().then(setServer);
+  }, []);
+
+  if (server === undefined) return <main className="popup" aria-busy="true" />;
+  if (!server) return <ConnectServer onConnected={setServer} />;
+  return (
+    <Tracker
+      // A different server has different accounts, so everything starts over.
+      key={server.supabaseUrl}
+      server={server}
+      onChangeServer={async () => {
+        await forgetServerConfig(server);
+        setServer(null);
+      }}
+    />
+  );
+}
+
+function BrandHeader({ children }: { children?: React.ReactNode }) {
+  return (
+    <header className="brand-row">
+      <div className="brand-lockup">
+        <img className="brand-logo" src={roleSaveLogo} alt="RoleSave" width={420} height={98} />
+        <small>Application Tracker</small>
+      </div>
+      {children}
+    </header>
+  );
+}
+
+async function missingAccess(config: ServerConfig) {
+  const needed = originPatterns(config.supabaseUrl);
+  const missing: string[] = [];
+  for (const origin of needed) {
+    if (!(await chrome.permissions.contains({ origins: [origin] }))) missing.push(origin);
+  }
+  return missing;
+}
+
+function ConnectServer({ onConnected }: { onConnected: (config: ServerConfig) => void }) {
+  const [address, setAddress] = useState(suggestedServer);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Set when the server keeps its database at a second address, which needs
+  // its own permission and so its own click.
+  const [pending, setPending] = useState<{ config: ServerConfig; origins: string[] } | null>(null);
+
+  async function finish(config: ServerConfig) {
+    await saveServerConfig(config);
+    onConnected(config);
+  }
+
+  function explain(caught: unknown) {
+    setError(caught instanceof ServerAddressError ? caught.message : "RoleSave couldn't connect to that server. Try again.");
+  }
+
+  function connect(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    let origin: string;
+    try {
+      origin = normalizeServerAddress(address);
+    } catch (caught) {
+      explain(caught);
+      return;
+    }
+    // Chrome only shows the permission prompt during the click itself, so ask
+    // before waiting on anything.
+    const allowed = chrome.permissions.request({ origins: originPatterns(origin) });
+    setBusy(true);
+    void (async () => {
+      try {
+        if (!(await allowed)) {
+          throw new ServerAddressError("RoleSave needs your permission to reach this server. Click Connect, then Allow.");
+        }
+        const config = await fetchServerConfig(origin);
+        const missing = await missingAccess(config);
+        if (missing.length > 0) setPending({ config, origins: missing });
+        else await finish(config);
+      } catch (caught) {
+        explain(caught);
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }
+
+  function allowDatabase() {
+    if (!pending) return;
+    setError("");
+    const allowed = chrome.permissions.request({ origins: pending.origins });
+    setBusy(true);
+    void (async () => {
+      try {
+        if (!(await allowed)) {
+          throw new ServerAddressError("RoleSave can't save jobs without reaching your server's database. Click Allow access to try again.");
+        }
+        await finish(pending.config);
+      } catch (caught) {
+        explain(caught);
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }
+
+  return (
+    <main className="popup">
+      <BrandHeader />
+      {pending ? (
+        <>
+          <section className="page-card">
+            <span className="label">One more step</span>
+            <strong>Allow access to your database</strong>
+            <p>Your server keeps its data at {new URL(pending.config.supabaseUrl).host}.</p>
+          </section>
+          <button className="primary" disabled={busy} onClick={allowDatabase}>{busy ? "Connecting…" : "Allow access"}</button>
+          <button className="link-button" disabled={busy} onClick={() => setPending(null)}>Use a different server</button>
+        </>
+      ) : (
+        <form onSubmit={connect}>
+          <section className="page-card">
+            <span className="label">Connect server</span>
+            <strong>Where is your RoleSave?</strong>
+            <p className="wrap">Enter the address you open your RoleSave dashboard at.</p>
+          </section>
+          <label>Server address<input autoFocus inputMode="url" placeholder="rolesave.example.com" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} required /></label>
+          <button className="primary" disabled={busy}>{busy ? "Connecting…" : "Connect"}</button>
+          <p className="hint">Chrome will ask to let RoleSave reach this address. It reaches nothing else.</p>
+        </form>
+      )}
+      {error ? <p className="message error" role="alert">{error}</p> : null}
+    </main>
+  );
+}
+
+function Tracker({ onChangeServer, server }: { onChangeServer: () => Promise<void>; server: ServerConfig }) {
+  const supabase = supabaseFor(server);
+  const webAppUrl = server.siteUrl;
   const [session, setSession] = useState<Session | null>(null);
   const [metadata, setMetadata] = useState<PageMetadata | null>(null);
   const [pageError, setPageError] = useState("");
@@ -51,7 +207,7 @@ export default function App() {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, []);
+  }, [supabase]);
 
   // Depends on the user rather than the session, because a token refresh
   // replaces the session and must not overwrite fields the user has edited.
@@ -181,10 +337,6 @@ export default function App() {
     setBusy(false);
   }
 
-  if (!isSupabaseConfigured) {
-    return <main className="popup"><p className="message error">Build the extension after configuring Supabase in apps/web/.env.local.</p></main>;
-  }
-
   const matchingPending = findPendingForPage(pending, metadata);
   // A page that may not be a job, such as a "thanks for applying" page, should
   // not push the in-progress applications aside.
@@ -197,13 +349,9 @@ export default function App() {
 
   return (
     <main className="popup">
-      <header className="brand-row">
-        <div className="brand-lockup">
-          <img className="brand-logo" src={roleSaveLogo} alt="RoleSave" width={420} height={98} />
-          <small>Application Tracker</small>
-        </div>
+      <BrandHeader>
         {session ? <button className="text-button" onClick={() => void signOut()}>Sign out</button> : null}
-      </header>
+      </BrandHeader>
 
       {!session ? (
         <form onSubmit={signIn}>
@@ -219,6 +367,11 @@ export default function App() {
             <a href={`${webAppUrl}/auth/forgot-password`} rel="noreferrer" target="_blank">Forgot password?</a>
             {" · "}
             <a href={`${webAppUrl}/auth`} rel="noreferrer" target="_blank">Create account</a>
+          </p>
+          <p className="hint server-hint">
+            Server: {new URL(webAppUrl).host}
+            {" · "}
+            <button className="inline-link" disabled={busy} type="button" onClick={() => void onChangeServer()}>Change</button>
           </p>
         </form>
       ) : saved ? (

@@ -49,7 +49,7 @@ test("explains a lost connection, whatever shape the error has", () => {
     new Error("Load failed"),
   ]) {
     assert.equal(isConnectionError(error), true);
-    assert.match(describeError(error, "Fallback"), /couldn't connect.*internet connection/);
+    assert.match(describeError(error, "Fallback"), /couldn't reach your server.*running/);
   }
 });
 

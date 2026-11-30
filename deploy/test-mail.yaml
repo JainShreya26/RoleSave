@@ -1,0 +1,7 @@
+# Only for the end-to-end tests in CI: catches account emails so the tests can
+# open the confirmation link. Not part of a normal setup.
+services:
+  mailpit:
+    image: public.ecr.aws/supabase/mailpit:v1.30.2
+    ports:
+      - 127.0.0.1:8025:8025

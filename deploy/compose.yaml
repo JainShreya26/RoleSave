@@ -1,0 +1,238 @@
+# RoleSave on your own server. Run ./rolesave setup first: it writes .env with
+# fresh secrets, then starts everything. See docs/SELF_HOSTING.md.
+#
+# The images are prebuilt for x86 and ARM. To build them from this checkout
+# instead, run: docker compose build
+
+name: rolesave
+
+services:
+  # Supabase, trimmed to what RoleSave uses: Postgres, sign-in, the database
+  # API, and file storage.
+  db:
+    image: public.ecr.aws/supabase/postgres:17.6.1.155
+    restart: unless-stopped
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, log_min_messages=fatal]
+    environment:
+      JWT_EXP: 3600
+      JWT_SECRET: ${JWT_SECRET:?Run ./rolesave setup first, so .env has the secrets RoleSave needs.}
+      PGDATABASE: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Run ./rolesave setup first, so .env has the secrets RoleSave needs.}
+      PGPORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PORT: 5432
+    volumes:
+      - ./db/roles.sql:/etc/postgresql.schema.sql:ro
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, localhost]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+
+  auth:
+    image: public.ecr.aws/supabase/gotrue:v2.195.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      API_EXTERNAL_URL: ${ROLESAVE_URL:?Run ./rolesave setup first, so .env says where RoleSave is served.}
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      # Without an email server, new accounts are confirmed at once.
+      GOTRUE_MAILER_AUTOCONFIRM: ${MAILER_AUTOCONFIRM:-true}
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: Confirm your RoleSave account
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Reset your RoleSave password
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://caddy:8000/email-templates/confirmation.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://caddy:8000/email-templates/recovery.html
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_INVITE: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_PASSWORD_MIN_LENGTH: 8
+      GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL: 10
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_SITE_URL: ${ROLESAVE_URL}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL:-}
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:-}
+      GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
+      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-RoleSave}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-}
+      GOTRUE_URI_ALLOW_LIST: ${ROLESAVE_URL}/**
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, http://127.0.0.1:9999/health]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rest:
+    image: public.ecr.aws/supabase/postgrest:v14.15
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+
+  storage:
+    image: public.ecr.aws/supabase/storage-api:v1.70.7
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ANON_KEY: ${ANON_KEY:?Run ./rolesave setup first, so .env has the secrets RoleSave needs.}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      FILE_SIZE_LIMIT: 52428800
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      GLOBAL_S3_BUCKET: stub
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?Run ./rolesave setup first, so .env has the secrets RoleSave needs.}
+      STORAGE_BACKEND: file
+      STORAGE_S3_REGION: local
+      TENANT_ID: stub
+    volumes:
+      - storage-data:/var/lib/storage
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, http://127.0.0.1:5000/status]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Applies RoleSave's database migrations once the services above have set
+  # up their own tables, then exits. Every start and upgrade runs it again.
+  migrate:
+    image: ${ROLESAVE_IMAGE_PREFIX:-ghcr.io/jainshreya26/rolesave}-migrate:${ROLESAVE_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/migrate/Dockerfile
+    restart: "no"
+    depends_on:
+      auth:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+
+  # RoleSave itself.
+  web:
+    image: ${ROLESAVE_IMAGE_PREFIX:-ghcr.io/jainshreya26/rolesave}-web:${ROLESAVE_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SITE_URL: ${ROLESAVE_URL}
+      SUPABASE_PUBLIC_URL: ${ROLESAVE_URL}
+      SUPABASE_PUBLISHABLE_KEY: ${ANON_KEY}
+      # The web server reaches Supabase inside Docker, through Caddy.
+      SUPABASE_URL: http://caddy:8000
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    image: ${ROLESAVE_IMAGE_PREFIX:-ghcr.io/jainshreya26/rolesave}-worker:${ROLESAVE_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: apps/worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      caddy:
+        condition: service_started
+      converter:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      FAILED_JOB_RETENTION_DAYS: ${FAILED_JOB_RETENTION_DAYS:-90}
+      FAILED_PAYLOAD_RETENTION_DAYS: ${FAILED_PAYLOAD_RETENTION_DAYS:-7}
+      SUPABASE_SECRET_KEY: ${SERVICE_ROLE_KEY}
+      SUPABASE_URL: http://caddy:8000
+    volumes:
+      - converter-socket:/run/rolesave-converter
+
+  # Turns saved pages into PDFs. Pages come from anywhere on the web, so it has
+  # no network, a read-only file system, and no Linux capabilities. It talks to
+  # the worker only through a socket in the converter-socket volume. It exits
+  # after every page, and Docker restarts it fresh.
+  converter:
+    image: ${ROLESAVE_IMAGE_PREFIX:-ghcr.io/jainshreya26/rolesave}-converter:${ROLESAVE_VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: apps/converter/Dockerfile
+    entrypoint: [node, /workspace/apps/converter/src/server.mjs]
+    restart: always
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Chromium needs about 150 processes and threads for a simple page.
+    pids_limit: 256
+    mem_limit: 768m
+    cpus: 1
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m
+    volumes:
+      - converter-socket:/run/rolesave-converter
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_started
+    ports:
+      - ${HTTP_PORT:-80}:80
+      - ${HTTPS_PORT:-443}:443
+      - ${HTTPS_PORT:-443}:443/udp
+    environment:
+      ROLESAVE_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../supabase/templates:/srv/email-templates:ro
+      - caddy-config:/config
+      - caddy-data:/data
+
+volumes:
+  caddy-config:
+  caddy-data:
+  converter-socket:
+  db-config:
+  db-data:
+  storage-data:

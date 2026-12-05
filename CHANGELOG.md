@@ -1,9 +1,14 @@
 # Changelog
 
-Notable changes to RoleSave. RoleSave has no releases yet, so everything is under
-**Unreleased** until the first one.
+Notable changes to RoleSave, newest first.
 
 ## Unreleased
+
+Nothing yet.
+
+## 0.1.0 - 2026-12-05
+
+The first release.
 
 ### Added
 
@@ -24,6 +29,7 @@ Notable changes to RoleSave. RoleSave has no releases yet, so everything is unde
   table.
 - CI runs the end-to-end and authorization tests against the self-hosted stack.
   `release.yml` attaches the extension zip to each GitHub release.
+- A [privacy policy](PRIVACY.md), which the Chrome Web Store listing links to.
 - Roles list with search, status tabs, sorting, bulk selection, bulk delete, and
   Excel export.
 - Browser end-to-end tests (`pnpm test:e2e`) covering sign-up, tracking a role,

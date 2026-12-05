@@ -21,15 +21,26 @@ published with credit to you unless you prefer otherwise.
   extension, or worker.
 - Escaping the converter container, which opens untrusted pages with no network.
 - Authentication or session flaws in the web app or extension.
+- The self-hosting setup exposing more than it should, such as the converter
+  reaching the network, or a service other than Caddy being reachable from
+  outside Docker.
+- The extension reaching sites other than the server it was connected to.
 
 ## Supported versions
 
-Only the latest commit on `main` receives fixes. RoleSave has no releases yet.
+Fixes go into `main` and the newest release. Run `./rolesave upgrade` to get
+them.
 
 ## For people running their own copy
 
+- Keep `deploy/.env` and the files in `deploy/backups/` private. They hold the
+  keys to your data.
+- Anywhere but your own computer or home network, serve RoleSave over HTTPS:
+  choose a domain or a tunnel in `./rolesave setup`.
 - Never put `SUPABASE_SECRET_KEY` in the extension or in any `NEXT_PUBLIC_`
   variable.
-- Run the worker with `MHTML_CONVERTER_RUNTIME=container`. The `local` runtime
-  opens untrusted pages in the host's Chrome and is refused in production.
-- Keep local `.env` files and captured job pages out of version control.
+- The Docker Compose setup runs the converter with no network. If you run the
+  worker another way, use `MHTML_CONVERTER_RUNTIME=container`. The `local`
+  runtime opens untrusted pages in the host's Chrome and is refused in
+  production.
+- Keep `.env` files and captured job pages out of version control.

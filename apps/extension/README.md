@@ -77,4 +77,5 @@ For the store's privacy and permission questions:
 | Optional host access | Reaches the one RoleSave server you connect, after you approve it. |
 
 RoleSave collects no data for its developers. Everything goes to the server the
-user runs.
+user runs. For the store's privacy policy field, use
+`https://github.com/JainShreya26/RoleSave/blob/main/PRIVACY.md`.

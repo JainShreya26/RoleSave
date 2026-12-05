@@ -213,15 +213,19 @@ For detailed Supabase and local setup instructions, see
 - [Feature map](docs/FEATURES.md)
 - [Extension README](apps/extension/README.md)
 - [Web app README](apps/web/README.md)
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), and [changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [privacy policy](PRIVACY.md), and [changelog](CHANGELOG.md)
 
 ## Status
 
-RoleSave is under active development and has no releases yet. You can run it
-yourself today, as above. The extension is not on the Chrome Web Store yet, and there
-is no hosted version: each person runs their own.
+RoleSave 0.1.0 is the first release, and you can run it yourself today, as above.
+The extension is not on the Chrome Web Store yet. There is no hosted version: each
+person runs their own.
 
 ## Privacy
+
+RoleSave runs on your own computer or server, and its developers never receive your
+data. The [privacy policy](PRIVACY.md) says what the extension reads and where your
+data goes.
 
 Application data and saved job descriptions can contain sensitive personal
 information. Keep deployments private, use server-only credentials for privileged

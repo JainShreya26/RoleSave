@@ -301,11 +301,24 @@ wait_until_ready() {
   fail "RoleSave did not become ready in 6 minutes. Check ./rolesave logs"
 }
 
+# Image registries sometimes refuse downloads for a moment ("Rate exceeded"),
+# so a failed download is tried again a few times before giving up.
+retry() {
+  local attempt wait
+  for attempt in 1 2 3 4; do
+    "$@" && return 0
+    [ "$attempt" = 4 ] && return 1
+    wait=$((attempt * 15))
+    say "The download failed. Trying again in $wait seconds..."
+    sleep "$wait"
+  done
+}
+
 cmd_start() {
   require_docker
   load_env
-  "${compose[@]}" pull --quiet --ignore-buildable \
-    || fail "Could not download the Supabase and Caddy images. Check the internet connection."
+  retry "${compose[@]}" pull --quiet --ignore-buildable \
+    || fail "Could not download the Supabase and Caddy images. Check the internet connection, then run ./rolesave start again."
   if [ "${1:-}" = --build ] || ! "${compose[@]}" pull --quiet --policy always web worker converter migrate >/dev/null 2>&1; then
     say "Building the RoleSave images from this checkout. The first build takes several minutes."
     "${compose[@]}" build

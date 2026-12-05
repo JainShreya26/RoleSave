@@ -11,3 +11,10 @@ overrides:
   "brace-expansion@^1": "^1.1.22"
   "brace-expansion@^2": "^2.1.8"
   "uuid@^8": "^11.1.1"
+auditConfig:
+  ignoreGhsas:
+    # glob's "ignore" option can be bypassed when a folder path contains
+    # braces. exceljs reaches glob 7 through archiver and rimraf, and neither
+    # uses that option. No glob 7 release is patched, and rimraf calls glob
+    # with a callback, which glob 9 and later removed.
+    - GHSA-c6wh-w8c3-cv3g

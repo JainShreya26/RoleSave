@@ -404,13 +404,18 @@ cmd_backup() {
   running="$("${compose[@]}" ps -q db 2>/dev/null || true)"
   # Postgres must be stopped for its files to be copied as one consistent whole.
   [ -n "$running" ] && say "Stopping RoleSave for a moment to copy the database files..." && "${compose[@]}" --progress quiet stop
-  if ! docker run --rm "${volumes[@]}" -v "$folder:/backup" -v "$PWD/$env_file:/volumes/env:ro" \
-    --entrypoint tar "$db_image" -czf "/backup/$file" -C /volumes db-data db-config storage-data env; then
-    [ -n "$running" ] && "${compose[@]}" --progress quiet start
-    fail "The backup could not be written."
-  fi
-  chmod 600 "$folder/$file"
+  # Root in the container can read every volume. On Linux the file it writes
+  # would then belong to root, so it is handed to you before the container
+  # exits. A half-written file is removed.
+  local status=0
+  docker run --rm "${volumes[@]}" -v "$folder:/backup" -v "$PWD/$env_file:/volumes/env:ro" --entrypoint sh "$db_image" -c '
+    tar -czf "/backup/$1" -C /volumes db-data db-config storage-data env \
+      && chown "$2" "/backup/$1" && chmod 600 "/backup/$1" \
+      || { rm -f "/backup/$1"; exit 1; }
+  ' sh "$file" "$(id -u):$(id -g)" || status=$?
+  # Start again whatever happened, so a failed backup never leaves RoleSave stopped.
   [ -n "$running" ] && "${compose[@]}" --progress quiet start
+  [ "$status" = 0 ] || fail "The backup could not be written. RoleSave is running again."
   say "Saved $folder/$file"
   say "It holds your secrets as well as your data, so keep it somewhere private."
 }

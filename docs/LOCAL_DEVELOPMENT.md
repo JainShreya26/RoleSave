@@ -31,7 +31,7 @@ Fill in `apps/web/.env.local` from the status output:
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | API URL, usually `http://127.0.0.1:54321` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key (or the anon key) |
-| `SUPABASE_SECRET_KEY` | Secret key (or the service role key). Server and worker only. |
+| `SUPABASE_SECRET_KEY` | Secret key (or the service role key). Only the worker, `pnpm seed:demo`, and the tests read it. |
 
 These `NEXT_PUBLIC_` names are for development. A production build copies them
 into its code, so the Docker image reads `SUPABASE_URL`, `SUPABASE_PUBLIC_URL`,
@@ -40,8 +40,8 @@ names win when both are set. `deploy/compose.yaml` shows them in use.
 
 If `apps/web/.env.local` already holds hosted values, put the local ones in
 `apps/web/.env.development.local` instead. It wins over `.env.local` for
-`pnpm dev`, `pnpm dev:worker`, `pnpm seed:demo`, the test scripts, and the
-extension's `build:dev`.
+`pnpm dev`, `pnpm dev:web`, `pnpm dev:worker`, `pnpm seed:demo`, and the test
+scripts. The extension does not read either file: see [The extension](#the-extension).
 
 Then start the dashboard and the worker together:
 

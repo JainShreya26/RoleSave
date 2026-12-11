@@ -1,13 +1,13 @@
 # RoleSave Feature Map
 
-A section-by-section map of what RoleSave has today, with the sub-sections under each and what they do. This reflects the current working tree, where the email-forwarding pipeline has been removed and the product is focused on tracking.
+A section-by-section map of what RoleSave has today, with the sub-sections under each and what they do.
 
 ## Contents
 
 1. [Browser Extension](#1-browser-extension)
 2. [Authentication](#2-authentication)
-3. [Applications Dashboard](#3-applications-dashboard)
-4. [Application Detail](#4-application-detail)
+3. [Roles Dashboard](#3-roles-dashboard)
+4. [Role Detail](#4-role-detail)
 5. [Actions and Reminders](#5-actions-and-reminders)
 6. [Processing Issues (Operations)](#6-processing-issues-operations)
 7. [Background Worker](#7-background-worker)
@@ -72,7 +72,7 @@ Location: `apps/web/src/app/auth`, `apps/web/src/proxy.ts`.
 - Single auth page with a mode tab for each.
 - Email and password validated with Zod (valid email, password of at least 8 characters).
 - Field-level error messages.
-- Sign-up requires email confirmation, with friendly messages for weak passwords and rate limits.
+- Sign-up requires email confirmation when the server sends email (local development, or self-hosting with SMTP set up). Without email, new accounts work at once. Weak passwords and rate limits get friendly messages.
 - Signing up with a registered email says so and points to sign-in. If that email is still unconfirmed, a new confirmation link is sent.
 - **Resend confirmation email** appears when sign-in finds an unconfirmed email or a link has expired.
 - Return-to-page: signed-out visits to `/dashboard/*` come back after sign-in through a validated `?next=` path. The confirmation email link keeps the same return page.
@@ -301,7 +301,7 @@ Location: `supabase/`.
 ### 8.3 Row-level security
 - User-facing tables are scoped to their owners, including parent ownership checks when adding related records. The capture storage deletion queue is available only to the service role.
 - Signed-in clients have explicit grants for the operations they use. New public tables created by migrations require explicit client grants.
-- The service role is used only by the server and worker, and never ships in the extension or browser bundle.
+- The service role is used only by the worker and the test and demo scripts. The web app never reads it, and it never ships in the extension or browser bundle.
 
 ### 8.4 Duplicate detection
 - `application_identity_key` gives each posting a key, in the order described in section 1.2, and a unique index allows one application per key for each user.
@@ -313,14 +313,14 @@ Location: `supabase/`.
 - One baseline migration, `20261129000000_baseline.sql`, builds the schema that 41 earlier migrations built: the foundation, capture pipeline, email pipeline removal, actions and triage, worker recovery, posting identity, client table grants, plain capture failure messages, and timeline entries for extension saves.
 - `privileges.test.sql` pins which roles can call each function and use each table, so a new one is closed until a migration grants access.
 
----
-
 ### 8.6 Self-hosting
 - `deploy/compose.yaml` runs RoleSave with a trimmed Supabase (Postgres, auth, the database API, and storage), Caddy in front on one address, and a migration step on every start.
 - The default setup serves `http://localhost:8080` to this computer only. A domain gets HTTPS from Let's Encrypt through Caddy, or a proxy or tunnel can handle HTTPS.
 - The converter runs as a sidecar with no network. It takes one page over a Unix socket shared only with the worker, then exits and is replaced.
 - `deploy/rolesave` creates the secrets and runs setup, start and stop, logs, accounts, backups, restores, and upgrades.
 - Images for x86 and ARM are published to GitHub Container Registry. Without them, `./rolesave start` builds from the checkout.
+
+---
 
 ## 9. Shared Packages
 
@@ -360,4 +360,4 @@ CI runs from `.github/workflows/ci.yml`: quality checks, database tests, end-to-
 
 ## 11. Out of Scope
 
-RoleSave tracks. It does not submit applications, score resumes, write cover letters, recommend jobs, or send email and browser notifications. Email forwarding and inbox parsing were removed from the current branch.
+RoleSave tracks. It does not submit applications, score resumes, write cover letters, recommend jobs, or send email and browser notifications. It does not read your inbox or forward email.

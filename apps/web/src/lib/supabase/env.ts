@@ -83,14 +83,6 @@ export function getPublicSupabaseEnvironment(): SupabaseEnvironment {
   return { cookieOptions: authCookieOptions(url), key, url };
 }
 
-/** Only for server code that must bypass row-level security. */
-export function getSupabaseSecretEnvironment() {
-  const url = serverUrl();
-  const key = firstValue(process.env.SUPABASE_SECRET_KEY, process.env.SUPABASE_SERVICE_ROLE_KEY);
-  if (!url || !key) throw new Error("Server-side Supabase credentials are not configured.");
-  return { key, url };
-}
-
 /**
  * A signed storage link made on the server names the address the server used.
  * Browsers must get the public address instead.
